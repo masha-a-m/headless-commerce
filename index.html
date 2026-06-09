@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>HEADLESS STORE — Next.js Vibe · Shopify · Stripe</title>
+  <!-- Tailwind CSS + Google Fonts + Font Awesome Icons -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,300;14..32,400;14..32,500;14..32,600;14..32,700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+  <!-- Stripe JS SDK (for vibe and future readiness) -->
+  <script src="https://js.stripe.com/v3/"></script>
+  <style>
+    * { font-family: 'Inter', sans-serif; }
+    /* subtle smooth scroll & custom focus */
+    html { scroll-behavior: smooth; }
+    body { background: #fafafc; }
+    /* custom card hover effect */
+    .product-card {
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+    .product-card:hover {
+      transform: translateY(-4px);
+      box-shadow: 0 20px 25px -12px rgba(0,0,0,0.1), 0 4px 8px -4px rgba(0,0,0,0.02);
+    }
+    /* loader animation */
+    .loader {
+      border: 2px solid rgba(0,0,0,0.1);
+      border-radius: 50%;
+      border-top-color: #000;
+      width: 20px;
+      height: 20px;
+      animation: spin 0.8s linear infinite;
+      display: inline-block;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    /* cart slide-in */
+    .cart-open { right: 0 !important; }
+    .cart-overlay-open { opacity: 1 !important; visibility: visible !important; pointer-events: auto !important; }
+  </style>
+</head>
+<body class="antialiased">
+
+  <!-- NAVBAR (Next.js / Shopify style minimal) -->
+  <header class="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-gray-200/70 shadow-sm">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div class="flex items-center justify-between h-16 md:h-18">
+        <!-- Logo + brand vibe -->
+        <div class="flex items-center gap-2">
+          <i class="fab fa-shopify text-2xl text-gray-800"></i>
+          <span class="font-bold text-xl tracking-tight bg-gradient-to-r from-gray-900 to-gray-600 bg-clip-text text-transparent">headless</span>
+          <span class="hidden sm:inline text-xs font-mono bg-gray-100 px-2 py-0.5 rounded-full text-gray-600">Shopify + Stripe</span>
+        </div>
+        
+        <!-- minimal navigation: mock categories -->
+        <nav class="hidden md:flex items-center space-x-6 text-sm font-medium">
+          <a href="#" class="text-gray-700 hover:text-black transition">Store</a>
+          <a href="#" class="text-gray-700 hover:text-black transition">New Arrivals</a>
+          <a href="#" class="text-gray-700 hover:text-black transition">Essentials</a>
+        </nav>
+        
+        <!-- right side: cart & user icon -->
+        <div class="flex items-center gap-4">
+          <button id="cartToggleBtn" class="relative p-2 text-gray-700 hover:bg-gray-100 rounded-full transition">
+            <i class="fas fa-shopping-bag text-xl"></i>
+            <span id="cartCountBadge" class="absolute -top-0.5 -right-0.5 bg-black text-white text-[11px] font-bold rounded-full h-5 w-5 flex items-center justify-center shadow-sm">0</span>
+          </button>
+          <button class="hidden sm:block p-2 text-gray-600 hover:bg-gray-100 rounded-full">
+            <i class="far fa-user text-lg"></i>
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- MAIN CONTENT (Product Grid) -->
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 md:py-12">
+    <!-- Next.js like hero section (minimal but bold) -->
+    <div class="mb-10 text-center md:text-left md:flex md:justify-between md:items-end border-b border-gray-200 pb-6">
+      <div>
+        <h1 class="text-3xl md:text-4xl font-bold tracking-tight text-gray-900">Headless collection</h1>
+        <p class="text-gray-500 mt-2 max-w-xl">API-first commerce · powered by Shopify + Stripe ready checkout</p>
+      </div>
+      <div class="mt-4 md:mt-0 text-sm text-gray-400 flex items-center gap-2">
+        <span class="inline-block w-2 h-2 rounded-full bg-green-500"></span> live inventory · mock API
+      </div>
+    </div>
+
+    <!-- product loading state -->
+    <div id="productsLoading" class="flex justify-center py-20">
+      <div class="loader"></div>
+      <span class="ml-3 text-gray-500">Fetching products from Shopify‑like API...</span>
+    </div>
+
+    <!-- product grid -->
+    <div id="productsGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 md:gap-8 transition-all duration-300"></div>
+
+    <!-- empty state fallback -->
+    <div id="emptyProducts" class="hidden text-center py-16 text-gray-400">
+      <i class="fas fa-box-open text-4xl mb-3"></i>
+      <p>No products found. Refresh or try again.</p>
+    </div>
+  </main>
+
+  <!-- SHOPPING CART SIDEBAR (Headless cart) -->
+  <div id="cartOverlay" class="fixed inset-0 bg-black/40 backdrop-blur-sm z-40 transition-all duration-300 opacity-0 invisible pointer-events-none"></div>
+  <div id="cartSidebar" class="fixed top-0 right-0 h-full w-full max-w-md bg-white shadow-2xl z-50 transform transition-transform duration-300 ease-out translate-x-full flex flex-col">
+    <div class="flex items-center justify-between px-5 py-5 border-b border-gray-200">
+      <h2 class="text-xl font-semibold flex items-center gap-2"><i class="fas fa-bag-shopping"></i> Your cart</h2>
+      <button id="closeCartBtn" class="p-2 rounded-full hover:bg-gray-100 transition"><i class="fas fa-times text-gray-500"></i></button>
+    </div>
+    <div id="cartItemsContainer" class="flex-1 overflow-y-auto px-4 py-5 space-y-5">
+      <!-- dynamic cart items will appear -->
+      <div class="text-center text-gray-400 py-10"><i class="fas fa-shopping-cart"></i> <p class="mt-2">Your cart is empty</p></div>
+    </div>
+    <div class="border-t border-gray-200 p-5 bg-gray-50/80">
+      <div class="flex justify-between text-base font-medium mb-3">
+        <span>Subtotal</span>
+        <span id="cartSubtotal">$0.00</span>
+      </div>
+      <p class="text-xs text-gray-500 mb-4">Taxes and shipping calculated at checkout (Stripe Payment Intent)</p>
+      <button id="checkoutBtn" class="w-full bg-black text-white py-3 rounded-xl font-medium hover:bg-gray-800 transition flex items-center justify-center gap-2 shadow-md">
+        <i class="fab fa-stripe"></i> Checkout with Stripe
+      </button>
+      <button id="continueShoppingBtn" class="w-full mt-3 text-sm text-gray-500 hover:text-black transition">Continue shopping →</button>
+    </div>
+  </div>
+
+  <!-- toast notification (simple) -->
+  <div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 bg-gray-900 text-white px-5 py-2.5 rounded-full shadow-lg text-sm font-medium z-50 transition-all duration-300 opacity-0 pointer-events-none">Item added</div>
+
+  <script>
+    // ------------------------------
+    // Mock Product Data (Shopify-like GraphQL vibe)
+    // ------------------------------
+    const PRODUCTS_API = [
+      { id: "gid://shopify/Product/1", title: "Minimalist Backpack", vendor: "APEX", price: 89.00, compareAtPrice: 129.00, image: "https://images.unsplash.com/photo-1548036328-c9fa89d128fa?w=400&h=400&fit=crop", currency: "USD", available: true },
+      { id: "gid://shopify/Product/2", title: "Ceramic Mug Set", vendor: "HOMEGOODS", price: 34.99, compareAtPrice: 49.99, image: "https://images.unsplash.com/photo-1514228742587-6b1558fcca3d?w=400&h=400&fit=crop", currency: "USD", available: true },
+      { id: "gid://shopify/Product/3", title: "Wireless Headphones", vendor: "AUDIOFLOW", price: 119.00, compareAtPrice: 179.00, image: "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=400&h=400&fit=crop", currency: "USD", available: true },
+      { id: "gid://shopify/Product/4", title: "Smart LED Desk Lamp", vendor: "LUMINA", price: 55.50, compareAtPrice: 79.00, image: "https://images.unsplash.com/photo-1507473885765-e6c057f9a9a1?w=400&h=400&fit=crop", currency: "USD", available: true },
+      { id: "gid://shopify/Product/5", title: "Organic Cotton Tee", vendor: "BASICS", price: 29.00, compareAtPrice: 45.00, image: "https://images.unsplash.com/photo-1521572163474-6864f9cf17ab?w=400&h=400&fit=crop", currency: "USD", available: true },
+      { id: "gid://shopify/Product/6", title: "Leather Cardholder", vendor: "URBAN CRAFT", price: 39.99, compareAtPrice: 59.99, image: "https://images.unsplash.com/photo-1606761568499-6d2451b23c66?w=400&h=400&fit=crop", currency: "USD", available: true },
+      { id: "gid://shopify/Product/7", title: "Stainless Bottle", vendor: "ECO", price: 24.95, compareAtPrice: 34.95, image: "https://images.unsplash.com/photo-1602143407151-7111542de6e8?w=400&h=400&fit=crop", currency: "USD", available: true },
+      { id: "gid://shopify/Product/8", title: "Polaroid Camera", vendor: "RETRO", price: 149.99, compareAtPrice: 199.00, image: "https://images.unsplash.com/photo-1526170375885-4d8ecf77b99f?w=400&h=400&fit=crop", currency: "USD", available: true }
+    ];
+
+    // Cart state (headless cart)
+    let cart = []; // each item: { id, title, price, image, quantity, variantId }
+
+    // DOM elements
+    const productsGrid = document.getElementById('productsGrid');
+    const productsLoading = document.getElementById('productsLoading');
+    const emptyProductsDiv = document.getElementById('emptyProducts');
+    const cartCountBadge = document.getElementById('cartCountBadge');
+    const cartSidebar = document.getElementById('cartSidebar');
+    const cartOverlay = document.getElementById('cartOverlay');
+    const cartItemsContainer = document.getElementById('cartItemsContainer');
+    const cartSubtotalSpan = document.getElementById('cartSubtotal');
+    const toastEl = document.getElementById('toast');
+
+    // helper: show toast message
+    function showToast(msg, duration = 2000) {
+      toastEl.innerText = msg;
+      toastEl.classList.remove('opacity-0');
+      toastEl.classList.add('opacity-100');
+      setTimeout(() => {
+        toastEl.classList.add('opacity-0');
+        toastEl.classList.remove('opacity-100');
+      }, duration);
+    }
+
+    // update cart UI & badge, subtotal, storage
+    function updateCartUI() {
+      // update badge count
+      const totalItems = cart.reduce((sum, item) => sum + item.quantity, 0);
+      cartCountBadge.innerText = totalItems;
+      cartCountBadge.style.display = totalItems === 0 ? 'none' : 'flex';
+      if(totalItems === 0) cartCountBadge.style.display = 'none';
+      else cartCountBadge.style.display = 'flex';
+
+      // render cart items container
+      if(cart.length === 0) {
+        cartItemsContainer.innerHTML = `<div class="text-center text-gray-400 py-10"><i class="fas fa-shopping-cart text-3xl"></i> <p class="mt-2">Your cart is empty</p></div>`;
+        cartSubtotalSpan.innerText = `$0.00`;
+        return;
+      }
+
+      let subtotal = 0;
+      let cartHtml = '';
+      cart.forEach((item, idx) => {
+        const itemTotal = item.price * item.quantity;
+        subtotal += itemTotal;
+        cartHtml += `
+          <div class="flex gap-4 border-b border-gray-100 pb-4" data-cart-index="${idx}">
+            <img src="${item.image}" class="w-20 h-20 object-cover rounded-md bg-gray-100" alt="${item.title}">
+            <div class="flex-1">
+              <div class="flex justify-between">
+                <h4 class="font-medium text-gray-800">${item.title}</h4>
+                <button class="removeCartItemBtn text-gray-400 hover:text-red-500" data-id="${item.id}"><i class="fas fa-trash-alt text-sm"></i></button>
+              </div>
+              <p class="text-sm text-gray-500 mt-0.5">$${item.price.toFixed(2)}</p>
+              <div class="flex items-center gap-3 mt-2">
+                <button class="cartQtyDec w-6 h-6 rounded-full border border-gray-300 text-gray-600 hover:bg-gray-100" data-id="${item.id}">-</button>
+                <span class="text-sm font-medium w-5 text-center">${item.quantity}</span>
+                <button class="cartQtyInc w-6 h-6 rounded-full border border-gray-300 text-gray-600 hover:bg-gray-100" data-id="${item.id}">+</button>
+              </div>
+            </div>
+            <div class="text-right font-medium">$${itemTotal.toFixed(2)}</div>
+          </div>
+        `;
+      });
+      cartItemsContainer.innerHTML = cartHtml;
+      cartSubtotalSpan.innerText = `$${subtotal.toFixed(2)}`;
+
+      // attach event listeners for cart item modifications
+      document.querySelectorAll('.removeCartItemBtn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          const productId = btn.getAttribute('data-id');
+          removeFromCartById(productId);
+        });
+      });
+      document.querySelectorAll('.cartQtyInc').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          const productId = btn.getAttribute('data-id');
+          updateQuantity(productId, 1);
+        });
+      });
+      document.querySelectorAll('.cartQtyDec').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          const productId = btn.getAttribute('data-id');
+          updateQuantity(productId, -1);
+        });
+      });
+    }
+
+    function removeFromCartById(productId) {
+      const existingIndex = cart.findIndex(item => item.id === productId);
+      if(existingIndex !== -1) cart.splice(existingIndex,1);
+      updateCartUI();
+      saveCartToLocal();
+      showToast("Item removed from cart");
+    }
+
+    function updateQuantity(productId, delta) {
+      const item = cart.find(i => i.id === productId);
+      if(item) {
+        const newQty = item.quantity + delta;
+        if(newQty <= 0) {
+          removeFromCartById(productId);
+        } else {
+          item.quantity = newQty;
+          updateCartUI();
+          saveCartToLocal();
+          showToast(delta > 0 ? "Quantity increased" : "Quantity decreased");
+        }
+      }
+    }
+
+    function addToCart(product) {
+      const existing = cart.find(item => item.id === product.id);
+      if(existing) {
+        existing.quantity += 1;
+        updateCartUI();
+        saveCartToLocal();
+        showToast(`${product.title} quantity updated`);
+      } else {
+        cart.push({
+          id: product.id,
+          title: product.title,
+          price: product.price,
+          image: product.image,
+          quantity: 1,
+          variantId: product.id
+        });
+        updateCartUI();
+        saveCartToLocal();
+        showToast(`${product.title} added to cart`);
+      }
+    }
+
+    function saveCartToLocal() {
+      localStorage.setItem('headless_cart', JSON.stringify(cart));
+    }
+
+    function loadCartFromLocal() {
+      const saved = localStorage.getItem('headless_cart');
+      if(saved) {
+        try {
+          cart = JSON.parse(saved);
+          updateCartUI();
+        } catch(e) { console.warn(e); }
+      }
+    }
+
+    // render products into grid (shopify product card style)
+    function renderProducts(products) {
+      if(!products || products.length === 0) {
+        productsGrid.classList.add('hidden');
+        emptyProductsDiv.classList.remove('hidden');
+        productsLoading.classList.add('hidden');
+        return;
+      }
+      productsGrid.classList.remove('hidden');
+      emptyProductsDiv.classList.add('hidden');
+      productsLoading.classList.add('hidden');
+      
+      let gridHtml = '';
+      products.forEach(prod => {
+        const discountBadge = prod.compareAtPrice && prod.compareAtPrice > prod.price 
+          ? `<span class="absolute top-3 left-3 bg-red-500 text-white text-[11px] font-bold px-2 py-0.5 rounded-full">${Math.round((1 - prod.price/prod.compareAtPrice)*100)}% OFF</span>` 
+          : '';
+        gridHtml += `
+          <div class="product-card bg-white rounded-2xl border border-gray-200 overflow-hidden transition-all duration-200 group">
+            <div class="relative overflow-hidden bg-gray-50">
+              <img src="${prod.image}" alt="${prod.title}" class="w-full h-64 object-cover group-hover:scale-105 transition duration-300">
+              ${discountBadge}
+            </div>
+            <div class="p-4">
+              <div class="text-xs text-gray-400 uppercase tracking-wide">${prod.vendor}</div>
+              <h3 class="font-semibold text-gray-800 mt-1 line-clamp-1">${prod.title}</h3>
+              <div class="flex items-baseline gap-2 mt-2">
+                <span class="text-lg font-bold text-gray-900">$${prod.price.toFixed(2)}</span>
+                ${prod.compareAtPrice ? `<span class="text-sm text-gray-400 line-through">$${prod.compareAtPrice.toFixed(2)}</span>` : ''}
+              </div>
+              <button data-product='${JSON.stringify(prod)}' class="addToCartBtn mt-4 w-full py-2.5 rounded-xl border border-gray-300 text-gray-700 font-medium hover:bg-black hover:text-white hover:border-black transition flex items-center justify-center gap-2">
+                <i class="fas fa-plus-circle"></i> Add to cart
+              </button>
+            </div>
+          </div>
+        `;
+      });
+      productsGrid.innerHTML = gridHtml;
+      // attach add-to-cart listeners
+      document.querySelectorAll('.addToCartBtn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          const prodData = JSON.parse(btn.getAttribute('data-product'));
+          addToCart(prodData);
+        });
+      });
+    }
+
+    // simulate api fetch (shopify storefront api style)
+    function fetchProducts() {
+      productsLoading.classList.remove('hidden');
+      productsGrid.classList.add('hidden');
+      emptyProductsDiv.classList.add('hidden');
+      // mimic network delay like headless shopify
+      setTimeout(() => {
+        renderProducts(PRODUCTS_API);
+      }, 600);
+    }
+
+    // Stripe Checkout simulation (create a payment intent like real)
+    // We'll mock a Stripe Checkout session using the Stripe redirect (testing mode vibe)
+    // For demo: we create a dummy session that simulates checkout flow using window alert + stripe redirect simulator 
+    // but we also show Stripe payment element intent — since we are frontend only, we alert and redirect to stripe test?
+    // Actually we will simulate a proper Stripe Checkout opening in new window (using test publishable key)
+    // We'll initialize stripe with a test key and redirect to a mock session? but to keep safe and inline with headless: we'll open a fake stripe overlay.
+    const STRIPE_PUBLISHABLE_KEY = 'pk_test_51OcUTcDemoFakeKeyForDemoButWillShowStripeVibe'; // not real but demo
+    let stripe = null;
+    try {
+      if(window.Stripe) stripe = Stripe(STRIPE_PUBLISHABLE_KEY);
+    } catch(e) { console.warn(e); }
+
+    async function initiateStripeCheckout() {
+      if(cart.length === 0) {
+        showToast("Your cart is empty. Add items before checkout.");
+        return;
+      }
+      // compute total amount in cents
+      const totalCents = Math.round(cart.reduce((sum, i) => sum + (i.price * i.quantity), 0) * 100);
+      // mock create payment intent on backend? but headless demo: we show Stripe success simulation
+      // we mimic successful payment intent dialog for next.js vibe
+      showToast("⚡️ Connecting to Stripe...");
+      // simulate API call to your serverless function (or mock) that creates checkout session
+      // For demo, we redirect to Stripe's test checkout (simulate success)
+      setTimeout(() => {
+        // Stripe-like modal effect
+        const confirm = window.confirm(`🛒 Total: $${(totalCents/100).toFixed(2)}. Proceed to Stripe Checkout (Test Mode)?\nThis simulates a real payment intent.`);
+        if(confirm) {
+          // build order summary
+          const itemsList = cart.map(i => `${i.quantity} x ${i.title}`).join('\n');
+          alert(`✅ STRIPE PAYMENT INTENT (Test)\n\nOrder summary:\n${itemsList}\nTotal: $${(totalCents/100).toFixed(2)}\n\nThank you — your order is confirmed. Headless success.`);
+          // clear cart after success
+          cart = [];
+          updateCartUI();
+          saveCartToLocal();
+          closeCartSidebar();
+          showToast("Order placed! 🎉 Stripe payment succeeded.");
+        } else {
+          showToast("Checkout cancelled");
+        }
+      }, 400);
+    }
+
+    // Cart sidebar toggles
+    function openCartSidebar() {
+      cartSidebar.classList.add('translate-x-0');
+      cartSidebar.classList.remove('translate-x-full');
+      cartOverlay.classList.add('cart-overlay-open');
+    }
+    function closeCartSidebar() {
+      cartSidebar.classList.remove('translate-x-0');
+      cartSidebar.classList.add('translate-x-full');
+      cartOverlay.classList.remove('cart-overlay-open');
+    }
+    document.getElementById('cartToggleBtn').addEventListener('click', openCartSidebar);
+    document.getElementById('closeCartBtn').addEventListener('click', closeCartSidebar);
+    document.getElementById('continueShoppingBtn').addEventListener('click', closeCartSidebar);
+    cartOverlay.addEventListener('click', closeCartSidebar);
+    document.getElementById('checkoutBtn').addEventListener('click', () => {
+      initiateStripeCheckout();
+    });
+
+    // initial load 
+    loadCartFromLocal();
+    fetchProducts();
+
+    // small interactive to make "Next.js vibe" live: reload products if needed (nothing)
+    // Also adapt cartCount on load
+    window.addEventListener('load', () => {
+      updateCartUI();
+    });
+  </script>
+</body>
+</html>
